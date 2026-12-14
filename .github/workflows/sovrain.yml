@@ -1,0 +1,67 @@
+# Checks the sovrain branch on every system it ships to. The upstream workflows run on Namespace runners, which this
+# fork has none of, so without this a change for macOS or Windows is first compiled on a developer's machine.
+name: Sovrain checks
+
+on:
+  push:
+    branches: [sovrain]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  RUST_BACKTRACE: '1'
+
+jobs:
+  desktop:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            runner: ubuntu-24.04
+          - name: macOS
+            runner: macos-15
+          - name: Windows
+            runner: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Apply CI Cargo settings
+        shell: bash
+        run: cat .cargo/ci-config.toml >> .cargo/config.toml
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/linux-deps
+      - uses: Swatinem/rust-cache@v2
+      - name: Clippy, as applications build the crates
+        run: cargo clippy --locked --workspace --release --all-targets -- --deny warnings
+      - name: Clippy with every feature
+        run: cargo clippy --locked --workspace --release --all-targets --all-features -- --deny warnings
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest
+      - name: Tests
+        run: cargo nextest run --locked --workspace --no-fail-fast --no-tests=warn
+
+  web:
+    name: Web
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Apply CI Cargo settings
+        run: cat .cargo/ci-config.toml >> .cargo/config.toml
+      - run: rustup target add wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Clippy, single-threaded as the Sovrain page builds it
+        run: cargo clippy --locked -p gpui_platform --no-default-features --target wasm32-unknown-unknown --release -- --deny warnings
