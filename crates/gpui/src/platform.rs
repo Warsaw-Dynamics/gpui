@@ -1,3 +1,7 @@
+// Modified by Warsaw Dynamics, 2026 (Apache License 2.0, section 4(b)): a window can keep the position it is
+// opened at on X11, be moved (Window::move_to), and be a drag image (WindowKind::DragImage). See this repository's
+// git log for the changes.
+
 mod app_menu;
 mod keyboard;
 mod keystroke;
@@ -1459,6 +1463,8 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     #[cfg(all(target_os = "linux", feature = "wayland"))]
     fn set_exclusive_edge(&self, _edge: layer_shell::Anchor) {}
     fn set_input_region(&self, _region: Option<&[Bounds<Pixels>]>) {}
+    /// Moves the window's top left to `origin` on the screen; Wayland does not implement it.
+    fn move_to(&mut self, _origin: Point<Pixels>) {}
     fn window_decorations(&self) -> Decorations {
         Decorations::Server
     }
@@ -2868,6 +2874,11 @@ pub struct WindowOptions {
     /// is created on the active window's display. Otherwise, it falls back to the primary display.
     pub display_id: Option<DisplayId>,
 
+    /// Whether the window manager should keep the origin of `window_bounds` instead of placing the window itself,
+    /// e.g. for a window restored where the user left it. Only X11 window managers place windows themselves; other
+    /// platforms always keep the origin.
+    pub keep_position: bool,
+
     /// The appearance of the window background.
     pub window_background: WindowBackgroundAppearance,
 
@@ -2949,6 +2960,15 @@ pub struct WindowParams {
     #[cfg_attr(feature = "wayland", allow(dead_code))]
     pub display_id: Option<DisplayId>,
 
+    #[cfg_attr(
+        any(
+            feature = "wayland",
+            not(any(target_os = "linux", target_os = "freebsd"))
+        ),
+        allow(dead_code)
+    )]
+    pub keep_position: bool,
+
     #[cfg_attr(feature = "wayland", allow(dead_code))]
     pub app_id: Option<String>,
 
@@ -3017,6 +3037,7 @@ impl Default for WindowOptions {
             is_resizable: true,
             is_minimizable: true,
             display_id: None,
+            keep_position: false,
             window_background: WindowBackgroundAppearance::default(),
             icon: None,
             app_id: None,
@@ -3051,6 +3072,12 @@ pub enum WindowKind {
     /// A window that appears above all other windows, usually used for alerts or popups
     /// use sparingly!
     PopUp,
+
+    /// A [`WindowKind::PopUp`] that follows the pointer during a drag, e.g. a picture of what is dragged. On X11
+    /// it is typed as a drag-and-drop icon, which window managers move at once; a pop-up is typed as a
+    /// notification, whose moves KWin animates, so it trails the pointer. On Windows it takes neither clicks nor
+    /// focus.
+    DragImage,
 
     /// A parent-anchored, platform-native popup window for menus, comboboxes, context menus and
     /// tooltips. Unlike [`WindowKind::PopUp`], it is positioned relative to a parent window.

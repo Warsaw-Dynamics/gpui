@@ -1,3 +1,6 @@
+// Modified by Warsaw Dynamics, 2026 (Apache License 2.0, section 4(b)): WindowKind::DragImage and move_to. See
+// this repository's git log for the changes.
+
 use crate::{
     BoolExt, MacDisplay, NSRange, NSStringExt, TISCopyCurrentKeyboardInputSource,
     TISGetInputSourceProperty, WindowFrameSource, events::platform_input_from_native,
@@ -1080,7 +1083,7 @@ impl MacWindow {
                 }
                 // `AnchoredPopup` is rejected in `MacPlatform::open_window`, grouped here only
                 // for exhaustiveness.
-                WindowKind::PopUp | WindowKind::AnchoredPopup(_) => {
+                WindowKind::PopUp | WindowKind::DragImage | WindowKind::AnchoredPopup(_) => {
                     style_mask |= NSWindowStyleMask::NonactivatingPanel;
                     msg_send![PANEL_CLASS, alloc]
                 }
@@ -1328,7 +1331,7 @@ impl MacWindow {
                 }
                 // `AnchoredPopup` is rejected in `MacPlatform::open_window`, grouped here only
                 // for exhaustiveness.
-                WindowKind::PopUp | WindowKind::AnchoredPopup(_) => {
+                WindowKind::PopUp | WindowKind::DragImage | WindowKind::AnchoredPopup(_) => {
                     add_mouse_tracking_area(tracking_view);
 
                     let _: () = msg_send![native_window, setLevel: NSPopUpWindowLevel];
@@ -1570,6 +1573,32 @@ impl PlatformWindow for MacWindow {
                         width: size.width.as_f32() as f64,
                         height: size.height.as_f32() as f64,
                     }];
+                })
+            })
+            .detach();
+    }
+
+    fn move_to(&mut self, origin: Point<Pixels>) {
+        let marker = self.1;
+        let this = self.0.lock();
+        let window = this.native_window;
+        let closed = this.closed.clone();
+        // Later, as `resize`: AppKit calls the moved callback at once, while the caller still holds the app.
+        this.foreground_executor
+            .spawn(async move {
+                if_window_not_closed(closed, || {
+                    let Some(primary_screen) = NSScreen::screens(marker).firstObject() else {
+                        return;
+                    };
+                    // From the primary screen's top left, as `open` places a window on the primary display;
+                    // AppKit's y grows upward from its bottom.
+                    let top_left = NSPoint::new(
+                        origin.x.as_f32() as f64,
+                        primary_screen.frame().size.height - origin.y.as_f32() as f64,
+                    );
+                    unsafe {
+                        let _: () = msg_send![window, setFrameTopLeftPoint: top_left];
+                    }
                 })
             })
             .detach();

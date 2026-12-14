@@ -1,3 +1,7 @@
+// Modified by Warsaw Dynamics, 2026 (Apache License 2.0, section 4(b)): windows opened without focus are not
+// focused when mapped, a window can keep the position it is opened at, client decorations keep its size, it can be
+// moved (a move alone is not a resize), and it can be a drag image. See this repository's git log for the changes.
+
 use anyhow::{Context as _, anyhow};
 use x11rb::connection::RequestConnection;
 
@@ -18,7 +22,7 @@ use x11rb::{
     connection::Connection,
     cookie::{Cookie, VoidCookie},
     errors::ConnectionError,
-    properties::{WmHints, WmSizeHints},
+    properties::{WmHints, WmSizeHints, WmSizeHintsSpecification},
     protocol::{
         sync,
         xinput::{self, ConnectionExt as _},
@@ -59,6 +63,7 @@ x11rb::atom_manager! {
         WM_CHANGE_STATE,
         WM_TRANSIENT_FOR,
         _NET_WM_PID,
+        _NET_WM_USER_TIME,
         _NET_WM_NAME,
         _NET_WM_ICON,
         _NET_WM_STATE,
@@ -74,6 +79,7 @@ x11rb::atom_manager! {
         _NET_WM_MOVERESIZE,
         _NET_WM_WINDOW_TYPE,
         _NET_WM_WINDOW_TYPE_NOTIFICATION,
+        _NET_WM_WINDOW_TYPE_DND,
         _NET_WM_WINDOW_TYPE_DIALOG,
         _NET_WM_STATE_MODAL,
         _NET_WM_SYNC,
@@ -296,6 +302,9 @@ pub struct X11WindowState {
     edge_constraints: Option<EdgeConstraints>,
     pub handle: AnyWindowHandle,
     last_insets: [u32; 4],
+    /// Set once client decorations first set the insets.
+    insets_applied: bool,
+    keep_position: bool,
     accesskit_adapter: Option<accesskit_unix::Adapter>,
 }
 
@@ -412,6 +421,33 @@ where
         .with_context(failure_context)
 }
 
+/// Grows a window by the insets it first gets, so the visible part keeps the size it was opened with, and the
+/// position too when it is kept.
+fn grow_by_insets(
+    xcb: &XCBConnection,
+    x_window: xproto::Window,
+    state: &X11WindowState,
+    [left, right, top, bottom]: [u32; 4],
+) {
+    let bounds = state.bounds.scale(state.scale_factor);
+    let [x, y] = [bounds.origin.x.0, bounds.origin.y.0].map(|coordinate| coordinate as i32);
+    let [width, height] = [bounds.size.width.0, bounds.size.height.0].map(|side| side as u32);
+    let mut aux = xproto::ConfigureWindowAux::new()
+        .width(width + left + right)
+        .height(height + top + bottom);
+    // Window managers differ, even KWin from one start to the next, in whether insets set after mapping grow the
+    // window; both end at this geometry. A window placed by the window manager is not moved: its placement may not
+    // have arrived yet.
+    if state.keep_position {
+        aux = aux.x(x - left as i32).y(y - top as i32);
+    }
+    check_reply(
+        || "X11 ConfigureWindow to grow a window by its insets failed.",
+        xcb.configure_window(x_window, &aux),
+    )
+    .log_err();
+}
+
 /// Sets or clears the ICCCM WM_HINTS urgency flag, preserving the other hints.
 ///
 /// Clearing when the flag isn't set is skipped: writing it back would create a
@@ -521,7 +557,9 @@ impl X11WindowState {
             // https://stackoverflow.com/questions/43218127/x11-xlib-xcb-creating-a-window-requires-border-pixel-if-specifying-colormap-wh
             .border_pixel(visual_set.black_pixel)
             .colormap(colormap)
-            .override_redirect((params.kind == WindowKind::PopUp) as u32)
+            .override_redirect(
+                matches!(params.kind, WindowKind::PopUp | WindowKind::DragImage) as u32,
+            )
             .event_mask(
                 xproto::EventMask::EXPOSURE
                     | xproto::EventMask::STRUCTURE_NOTIFY
@@ -545,6 +583,8 @@ impl X11WindowState {
             bounds.size.width = 800.into();
             bounds.size.height = 600.into();
         }
+        // A kept position must not move by the 2 px the workaround below adds, or a restored window creeps right.
+        let nudge = if params.keep_position { 0 } else { 2 };
 
         check_reply(
             || {
@@ -553,7 +593,7 @@ impl X11WindowState {
                     visual.depth,
                     x_window,
                     visual_set.root,
-                    bounds.origin.x.0 + 2,
+                    bounds.origin.x.0 + nudge,
                     bounds.origin.y.0,
                     bounds.size.width.0,
                     bounds.size.height.0
@@ -563,7 +603,7 @@ impl X11WindowState {
                 visual.depth,
                 x_window,
                 visual_set.root,
-                (bounds.origin.x.0 + 2) as i16,
+                (bounds.origin.x.0 + nudge) as i16,
                 bounds.origin.y.0 as i16,
                 bounds.size.width.0 as u16,
                 bounds.size.height.0 as u16,
@@ -587,6 +627,19 @@ impl X11WindowState {
                     &[pid],
                 ),
             )?;
+            // EWMH: a user time of 0 asks the window manager not to focus the window when it is mapped.
+            if !params.focus {
+                check_reply(
+                    || "X11 ChangeProperty for _NET_WM_USER_TIME failed.",
+                    xcb.change_property32(
+                        xproto::PropMode::REPLACE,
+                        x_window,
+                        atoms._NET_WM_USER_TIME,
+                        xproto::AtomEnum::CARDINAL,
+                        &[0],
+                    ),
+                )?;
+            }
 
             let reply = get_reply(|| "X11 GetGeometry failed.", xcb.get_geometry(x_window))?;
             if reply.x == 0 && reply.y == 0 {
@@ -622,6 +675,19 @@ impl X11WindowState {
                         atoms._NET_WM_NAME,
                         atoms.UTF8_STRING,
                         title.as_bytes(),
+                    ),
+                )?;
+            }
+
+            if params.kind == WindowKind::DragImage {
+                check_reply(
+                    || "X11 ChangeProperty32 setting window type for a drag image failed.",
+                    xcb.change_property32(
+                        xproto::PropMode::REPLACE,
+                        x_window,
+                        atoms._NET_WM_WINDOW_TYPE,
+                        xproto::AtomEnum::ATOM,
+                        &[atoms._NET_WM_WINDOW_TYPE_DND],
                     ),
                 )?;
             }
@@ -802,6 +868,14 @@ impl X11WindowState {
                 size_hints.min_size = Some(min_size_hint(size, scale_factor));
             }
             size_hints.max_size = Some((max_texture_size as i32, max_texture_size as i32));
+            // Without a user-specified position the window manager places the window wherever it likes.
+            if params.keep_position {
+                size_hints.position = Some((
+                    WmSizeHintsSpecification::UserSpecified,
+                    bounds.origin.x.0,
+                    bounds.origin.y.0,
+                ));
+            }
             check_reply(
                 || {
                     format!(
@@ -866,6 +940,8 @@ impl X11WindowState {
                 client_side_decorations_supported,
                 decorations: WindowDecorations::Server,
                 last_insets: [0, 0, 0, 0],
+                insets_applied: false,
+                keep_position: params.keep_position,
                 edge_constraints: None,
                 accesskit_adapter: None,
                 counter_id: sync_request_counter,
@@ -1335,9 +1411,12 @@ impl X11WindowStatePtr {
                 state.bounds = bounds;
             }
 
-            let gpu_size = query_render_extent(&self.xcb, self.x_window)?;
-            if let Some(renderer) = &mut state.renderer {
-                renderer.update_drawable_size(gpu_size);
+            // A move keeps the drawable: no round trip to the X server for its size.
+            if is_resize {
+                let gpu_size = query_render_extent(&self.xcb, self.x_window)?;
+                if let Some(renderer) = &mut state.renderer {
+                    renderer.update_drawable_size(gpu_size);
+                }
             }
             let result = (is_resize, state.content_size(), state.scale_factor);
             if let Some(value) = state.last_sync_counter.take() {
@@ -1350,7 +1429,7 @@ impl X11WindowStatePtr {
         };
 
         let mut callbacks = self.callbacks.borrow_mut();
-        if let Some(ref mut fun) = callbacks.resize {
+        if is_resize && let Some(ref mut fun) = callbacks.resize {
             fun(content_size, scale_factor)
         }
 
@@ -1492,6 +1571,25 @@ impl PlatformWindow for X11Window {
                 &xproto::ConfigureWindowAux::new()
                     .width(width)
                     .height(height),
+            ),
+        )
+        .log_err();
+        xcb_flush(&self.0.xcb);
+    }
+
+    fn move_to(&mut self, origin: Point<Pixels>) {
+        let scale_factor = self.0.state.borrow().scale_factor;
+        let origin = origin.map(|coordinate| (f32::from(coordinate) * scale_factor) as i32);
+        check_reply(
+            || {
+                format!(
+                    "X11 ConfigureWindow failed. x: {}, y: {}",
+                    origin.x, origin.y
+                )
+            },
+            self.0.xcb.configure_window(
+                self.0.x_window,
+                &xproto::ConfigureWindowAux::new().x(origin.x).y(origin.y),
             ),
         )
         .log_err();
@@ -1934,6 +2032,7 @@ impl PlatformWindow for X11Window {
             [left, right, top, bottom]
         };
 
+        let first = !std::mem::replace(&mut state.insets_applied, true);
         if state.last_insets != insets {
             state.last_insets = insets;
 
@@ -1950,6 +2049,11 @@ impl PlatformWindow for X11Window {
                 ),
             )
             .log_err();
+            // After the extents, so a window manager that grows the window for them sees the request as including
+            // them.
+            if first {
+                grow_by_insets(&self.0.xcb, self.0.x_window, &state, insets);
+            }
         }
     }
 
