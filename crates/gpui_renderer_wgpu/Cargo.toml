@@ -1,3 +1,6 @@
+# Modified by Warsaw Dynamics, 2026 (Apache License 2.0, section 4(b)): WgpuRenderer::render_to_image, with
+# headless-renderer. See this repository's git log for the changes.
+
 [package]
 name = "gpui_renderer_wgpu"
 version.workspace = true
@@ -20,7 +23,8 @@ default = []
 bench-support = ["gpui/bench-support", "headless-renderer"]
 font-kit = ["dep:font-kit"]
 test-support = ["gpui/test-support", "headless-renderer"]
-# A renderer that draws scenes into an offscreen texture and reads them back.
+# A renderer that draws scenes into an offscreen texture and reads them back, and
+# `WgpuRenderer::render_to_image`, which draws a window that way.
 headless-renderer = ["gpui/headless-renderer", "dep:image"]
 
 [dependencies]

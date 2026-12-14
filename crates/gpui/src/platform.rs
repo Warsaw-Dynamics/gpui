@@ -1,5 +1,6 @@
-// Modified by Warsaw Dynamics, 2026 (Apache License 2.0, section 4(b)): a window can keep the position it is
-// opened at on X11, be moved (Window::move_to), and be a drag image (WindowKind::DragImage). See this repository's
+// Modified by Warsaw Dynamics, 2026 (Apache License 2.0, section 4(b)): a window can keep the position it is opened at
+// on X11, be moved (Window::move_to), be a drag image (WindowKind::DragImage), be drawn to an image outside tests
+// (render_to_image), and hear of a quit the system requests on macOS (Platform::on_quit_request). See this repository's
 // git log for the changes.
 
 mod app_menu;
@@ -478,6 +479,11 @@ pub trait Platform: 'static {
     fn open_with_system(&self, path: &Path);
 
     fn on_quit(&self, callback: Box<dyn FnMut() -> bool>);
+    /// Registers the callback asked whether a quit the system requested (the Dock's Quit, logging out) may go
+    /// ahead now; only macOS asks. See [`App::on_quit_request`].
+    fn on_quit_request(&self, _callback: Box<dyn FnMut() -> bool>) {}
+    /// Answers a quit request the callback of [`Platform::on_quit_request`] postponed: the app stays.
+    fn cancel_quit(&self) {}
     fn on_reopen(&self, callback: Box<dyn FnMut()>);
     /// Registers the callback invoked when the system is about to sleep.
     fn on_system_sleep(&self, callback: Box<dyn FnMut()>);
@@ -1532,7 +1538,7 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// Renders the given scene to a texture and returns the pixel data as an RGBA image.
     /// This does not present the frame to screen - useful for visual testing where we want
     /// to capture what would be rendered without displaying it or requiring the window to be visible.
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(any(test, feature = "headless-renderer"))]
     fn render_to_image(&self, _scene: &Scene) -> Result<RgbaImage> {
         anyhow::bail!("render_to_image not implemented for this platform")
     }

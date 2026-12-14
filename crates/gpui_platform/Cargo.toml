@@ -1,3 +1,6 @@
+# Modified by Warsaw Dynamics, 2026 (Apache License 2.0, section 4(b)): Window::render_to_image outside tests, with
+# headless-renderer. See this repository's git log for the changes.
+
 [package]
 name = "gpui_platform"
 version.workspace = true
@@ -22,8 +25,9 @@ default = ["multithreaded"]
 multithreaded = ["gpui_platform_web/multithreaded"]
 bench-support = ["gpui/bench-support", "gpui_platform_macos/bench-support", "gpui_platform_windows/bench-support", "gpui_renderer_wgpu/bench-support", "headless-renderer", "text-system"]
 font-kit = ["gpui_platform_macos/font-kit"]
-# `current_headless_renderer`: the platform's renderer, drawing into an offscreen texture.
-headless-renderer = ["gpui/headless-renderer", "gpui_platform_macos/headless-renderer", "gpui_platform_windows/headless-renderer", "gpui_renderer_wgpu/headless-renderer"]
+# `current_headless_renderer`: the platform's renderer, drawing into an offscreen texture. Also
+# `Window::render_to_image`, which draws a window that way.
+headless-renderer = ["gpui/headless-renderer", "gpui_platform_linux/headless-renderer", "gpui_platform_macos/headless-renderer", "gpui_platform_windows/headless-renderer", "gpui_renderer_wgpu/headless-renderer"]
 inspector = ["gpui/inspector"]
 # `current_text_system`: the platform's real text system, built without a `Platform`.
 text-system = ["font-kit", "gpui_renderer_wgpu"]

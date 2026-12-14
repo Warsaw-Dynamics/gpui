@@ -1,3 +1,6 @@
+// Modified by Warsaw Dynamics, 2026 (Apache License 2.0, section 4(b)): render_to_image outside tests, with
+// headless-renderer. See this repository's git log for the changes.
+
 #[cfg(feature = "d3d11")]
 pub(crate) use gpui_renderer_d3d11::{
     D3D11Renderer as GraphicsRenderer, D3D11Session as GraphicsSession,
@@ -61,7 +64,7 @@ mod unavailable {
             match *self {}
         }
 
-        #[cfg(feature = "test-support")]
+        #[cfg(feature = "headless-renderer")]
         pub(crate) fn render_to_image(
             &mut self,
             _scene: &Scene,

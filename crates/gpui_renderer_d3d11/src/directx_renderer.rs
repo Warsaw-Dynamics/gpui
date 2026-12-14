@@ -1,3 +1,6 @@
+// Modified by Warsaw Dynamics, 2026 (Apache License 2.0, section 4(b)): render_to_image outside tests, with
+// headless-renderer. See this repository's git log for the changes.
+
 use std::{
     ops::Range,
     slice,
@@ -571,7 +574,7 @@ impl D3D11Renderer {
     /// goes through MetalRenderer; this is the Windows analogue). Draws into
     /// the existing render target, copies it into a `D3D11_USAGE_STAGING`
     /// texture, maps it, and converts BGRA to RGBA.
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "headless-renderer"))]
     pub fn render_to_image(
         &mut self,
         scene: &Scene,
