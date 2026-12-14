@@ -1,3 +1,6 @@
+// Modified by Warsaw Dynamics, 2026 (Apache License 2.0, section 4(b)): colour emoji fonts can be font fallbacks
+// on Linux. See this repository's git log for the changes.
+
 use anyhow::{Context as _, Ok, Result};
 use cosmic_text::{
     Attrs, AttrsList, Ellipsize, Family, Font as CosmicTextFont,
@@ -481,8 +484,14 @@ impl CosmicTextSystemState {
             // and emoji fonts often have no Latin glyphs, and they are exactly
             // what cosmic-text falls back to when the primary font lacks a
             // glyph.
+            //
+            // Colour fonts load anyway, so they can be named in a font's
+            // fallbacks: cosmic-text's own fallback reaches monochrome fonts
+            // first for symbols both have, such as U+2733 (✳).
+            let has_color_glyphs = has_color_glyphs(self.font_system.db(), database_id);
             if font.as_swash().charmap().map('m') == 0
                 && !allowed_bad_font_names.contains(&postscript_name.as_str())
+                && !has_color_glyphs
             {
                 continue;
             };
@@ -493,7 +502,7 @@ impl CosmicTextSystemState {
             self.loaded_fonts.push(LoadedFont {
                 font,
                 features: cosmic_features.clone(),
-                has_color_glyphs: has_color_glyphs(self.font_system.db(), database_id),
+                has_color_glyphs,
                 user_fallback_chain,
                 weight,
                 variable,
