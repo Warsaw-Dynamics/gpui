@@ -40,6 +40,10 @@ jobs:
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
         uses: ./.github/actions/linux-deps
+      # GitHub's Linux runners have no GPU: the renderer's tests draw on Mesa's software Vulkan (lavapipe)
+      - name: Install a software GPU
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
       - uses: Swatinem/rust-cache@v2
       - name: Clippy, as applications build the crates
         run: cargo clippy --locked --workspace --release --all-targets -- --deny warnings
@@ -63,5 +67,8 @@ jobs:
         run: cat .cargo/ci-config.toml >> .cargo/config.toml
       - run: rustup target add wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
+      # upstream's clones serve the multithreaded build, so the single-threaded one finds them redundant
       - name: Clippy, single-threaded as the Sovrain page builds it
-        run: cargo clippy --locked -p gpui_platform --no-default-features --target wasm32-unknown-unknown --release -- --deny warnings
+        run: >-
+          cargo clippy --locked -p gpui_platform --no-default-features --target wasm32-unknown-unknown --release --
+          --deny warnings --allow clippy::redundant_clone
