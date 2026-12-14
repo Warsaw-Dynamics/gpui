@@ -1,3 +1,6 @@
+// Modified by Warsaw Dynamics, 2026 (Apache License 2.0, section 4(b)): a zoom in Safari redraws at the new
+// scale. See this repository's git log for the changes.
+
 use crate::display::WebDisplay;
 use crate::events::{
     ClickState, EventListenerHandle, TouchIds, WebEventListeners, is_mac_platform,
@@ -312,7 +315,10 @@ impl WebWindow {
                     (pw, ph, lw, lh)
                 };
 
-            let scale_changed = inner.notify_scale.replace(false);
+            // Safari zooms without a `resolution` media query change, so a device pixel ratio that differs from
+            // the window's scale factor counts as a scale change too.
+            let scale_changed =
+                inner.notify_scale.replace(false) || inner.state.borrow().scale_factor != dpr_f32;
             let prev = inner.last_physical_size.get();
             let size_changed = prev != (physical_width, physical_height);
 
