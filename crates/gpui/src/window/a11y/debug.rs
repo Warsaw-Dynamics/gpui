@@ -1,3 +1,6 @@
+// Modified by Warsaw Dynamics, 2026 (Apache License 2.0, section 4(b)): a frame's time is captured only in
+// debug builds, so release builds carry no time zone database. See this repository's git log for the changes.
+
 //! Developer tooling for inspecting the accessibility tree.
 //!
 //! [`A11yDebug`] retains the last [`TreeUpdate`] sent to the platform adapter so
@@ -18,6 +21,9 @@ pub(crate) struct FrameDebugInfo {
 }
 
 struct CapturedFrame {
+    /// Debug builds only: reading the local time links jiff and its time zone database, which on the web
+    /// is part of every page load.
+    #[cfg(debug_assertions)]
     rendered_at: String,
     frame_number: u64,
     window_title: Option<SharedString>,
@@ -81,6 +87,7 @@ impl A11yDebug {
         self.last_active_descendant = active_descendant;
         self.frame_number += 1;
         self.last_frame = Some(CapturedFrame {
+            #[cfg(debug_assertions)]
             rendered_at: jiff::ZonedDateTime::now()
                 .strftime("%Y-%m-%dT%H:%M:%S%.3f%:z")
                 .to_string(),
@@ -134,8 +141,8 @@ impl A11yDebug {
         }
 
         let frame = self.last_frame.as_ref().map(|frame| {
-            serde_json::json!({
-                "rendered_at": frame.rendered_at,
+            #[cfg_attr(not(debug_assertions), allow(unused_mut))]
+            let mut json = serde_json::json!({
                 "frame_number": frame.frame_number,
                 "window_title": frame.window_title.as_ref().map(|title| title.to_string()),
                 "node_count": frame.node_count,
@@ -145,7 +152,12 @@ impl A11yDebug {
                     "height": frame.viewport_size.height.0,
                 },
                 "scale_factor": frame.scale_factor,
-            })
+            });
+            #[cfg(debug_assertions)]
+            {
+                json["rendered_at"] = frame.rendered_at.clone().into();
+            }
+            json
         });
 
         let root = update
