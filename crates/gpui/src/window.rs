@@ -1,6 +1,6 @@
 // Modified by Warsaw Dynamics, 2026 (Apache License 2.0, section 4(b)): a window can keep the position it is opened at
-// on X11, be moved without being redrawn, and be drawn to an image outside tests (render_to_image). See this
-// repository's git log for the changes.
+// on X11, be moved without being redrawn, be drawn to an image outside tests (render_to_image), and have its text
+// gamma and contrast set at runtime (set_text_rendering). See this repository's git log for the changes.
 
 #[cfg(feature = "profiler")]
 use crate::DebugFrameOverlayMode;
@@ -26,10 +26,10 @@ use crate::{
     SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow, SharedString, Size, SpriteAnimation,
     SpriteAnimationId, StrikethroughStyle, Style, SubpixelSprite, Subscription, SystemWindowTab,
     SystemWindowTabController, TabStopMap, Task, TextInputConfiguration, TextInputStateChange,
-    TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState, TransformationMatrix,
-    Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
-    WindowControls, WindowDecorations, WindowInsets, WindowOptions, WindowParams, WindowTextSystem,
-    WindowVisibility, point, prelude::*, px, rems, size, transparent_black,
+    TextRendering, TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState,
+    TransformationMatrix, Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance,
+    WindowBounds, WindowControls, WindowDecorations, WindowInsets, WindowOptions, WindowParams,
+    WindowTextSystem, WindowVisibility, point, prelude::*, px, rems, size, transparent_black,
 };
 
 use crate::gestures::{GestureTuning, RecognizedTouchGesture, TouchGestureRecognizer};
@@ -1558,6 +1558,8 @@ pub struct Window {
     /// Whether the platform window can show subpixel text, read once per frame because some
     /// platforms borrow or lock the window to answer.
     can_use_subpixel_rendering: bool,
+    /// The last [`Window::set_text_rendering`]; the platform's own until then.
+    text_rendering: Option<TextRendering>,
     rem_size: Pixels,
     /// The stack of override values for the window's rem size.
     ///
@@ -2772,6 +2774,7 @@ impl Window {
             glyph_cache: WindowGlyphCache::new(),
             text_rendering_mode: cx.text_rendering_mode.clone(),
             can_use_subpixel_rendering,
+            text_rendering: None,
             rem_size: px(16.),
             rem_size_override_stack: SmallVec::new(),
             viewport_size: content_size,
@@ -7786,6 +7789,17 @@ impl Window {
     /// Minimize the current window at the platform level.
     pub fn minimize_window(&self) {
         self.platform_window.minimize();
+    }
+
+    /// Draws the window's text with `rendering` from the next frame on; only X11 and Wayland windows apply it.
+    /// Setting the same parameters again does nothing, so a view can set them as it renders.
+    pub fn set_text_rendering(&mut self, rendering: TextRendering) {
+        if self.text_rendering == Some(rendering) {
+            return;
+        }
+        self.text_rendering = Some(rendering);
+        self.platform_window.set_text_rendering(rendering);
+        self.refresh();
     }
 
     /// Toggle full screen status on the current window at the platform level.
